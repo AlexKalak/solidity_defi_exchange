@@ -3,6 +3,7 @@ pragma solidity ^0.8.10;
 
 import "hardhat/console.sol";
 
+import {IUniswapV2Pair} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol";
 import {IUniswapV2Router02} from "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
 import {ISwapRouter} from "@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol";
 import {IUniswapV3Pool} from "@uniswap/v3-core/contracts/interfaces/IUniswapV3Pool.sol";
@@ -17,90 +18,145 @@ contract FlashLoan {
 
     IUniswapV2Router02 constant pancakeSwapV2 =
         IUniswapV2Router02(0x10ED43C718714eb63d5aA57B78B54704E256024E);
-    ISwapRouter constant pancakeSwapV3 =
-        ISwapRouter(0x1b81D678ffb9C0263b24A97847620C99d213eB14);
-    ISwapRouter constant uniswapV3Router =
-        ISwapRouter(0xE592427A0AEce92De3Edee1F18E0157C05861564);
+    IUniswapV2Router02 constant uniswapV2 =
+        IUniswapV2Router02(0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D);
 
-    IERC20 private immutable token0;
-    IERC20 private immutable token1;
-    IUniswapV3Pool private immutable pool;
-
-    address private constant deployer =
-        0x41ff9AA7e16B8B1a8a8dc4f0eFacd93D02d071c9;
-
-    struct FlashCallbackData {
-        uint amount0;
-        uint amount1;
-        address caller;
-        address[2] path;
-        uint8[3] exchRoute;
-        uint24 fee;
+    address currentSwappingToken;
+    struct FlashCallData {
+        address[] path;
+        SwapPool[] pools;
+        uint256 amount;
     }
 
-    constructor(address _token0, address _token1, uint24 _fee) payable {
-        token0 = IERC20(_token0);
-        token1 = IERC20(_token1);
+    constructor() payable {}
 
-        console.log("TOKEN BALANCE: ", address(this).balance);
-        console.log("SENDER BALANCE: ", address(msg.sender).balance);
-
-        pool = IUniswapV3Pool(getPool(_token0, _token1, _fee));
-        console.log("PooL: ", address(pool));
-    }
-
-    function swap(
-        address _token0,
-        address _token1,
-        uint24 _fee,
-        uint256 amount
-    ) external {
-        console.log("SWAP FUNCTION");
-        console.log(
-            "TOKEN 0 BALANCE: ",
-            IERC20(_token0).balanceOf(address(this))
-        );
-        console.log(
-            "TOKEN 1 BALANCE: ",
-            IERC20(_token1).balanceOf(address(this))
-        );
-
-        _place_swap(amount, _token0, _token1, 1, _fee);
-
-        console.log("Swap pool: ", address(getPool(_token0, _token1, _fee)));
-
-        console.log("After swap");
-        console.log(
-            "TOKEN 0 BALANCE: ",
-            IERC20(_token0).balanceOf(address(this))
-        );
-        console.log(
-            "TOKEN 1 BALANCE: ",
-            IERC20(_token1).balanceOf(address(this))
-        );
+    struct SwapPool {
+        bool isV3;
+        address poolAddress;
     }
 
     function flashloanRequest(
-        address[2] memory _path,
-        uint256 _amount0,
-        uint256 _amount1,
-        uint24 _fee,
-        uint8[3] memory _exchRoute
+        address[] memory path,
+        SwapPool[] memory pools,
+        address flashPool,
+        uint256 amount
     ) external {
-        bytes memory data = abi.encode(
-            FlashCallbackData({
-                amount0: _amount0,
-                amount1: _amount1,
-                caller: msg.sender,
-                path: _path,
-                exchRoute: _exchRoute,
-                fee: _fee
-            })
+        require(
+            path.length > 0 && pools.length == path.length,
+            "invalid lengths"
         );
+        address firstToken = path[0];
 
-        console.log("");
-        console.log("Flash loan pool address: ", address(pool));
-        IUniswapV3Pool(pool).flash(address(this), _amount0, _amount1, data);
+        IUniswapV3Pool pool = IUniswapV3Pool(flashPool);
+        bool borrowFirst = pool.token0() == firstToken;
+
+        console.log("INITIALLY");
+        for (uint256 i = 0; i < pools.length; i++) {
+            console.log(IERC20(address(path[i])).balanceOf(address(this)));
+        }
+        console.log("INITIALLY END");
+
+        console.log("AMOUNT: ", amount);
+        pool.flash(
+            address(this),
+            // borrowFirst ? amount : 0,
+            // borrowFirst ? 0 : amount,
+            borrowFirst ? 1 : 0,
+            borrowFirst ? 0 : 1,
+            abi.encode(
+                FlashCallData({path: path, pools: pools, amount: amount})
+            )
+        );
+    }
+
+    function uniswapV3FlashCallback(
+        uint fee0,
+        uint fee1,
+        bytes calldata data
+    ) external {
+        // require(msg.sender == address(pool), "noth authorized");
+        console.log("IN falsh callback");
+        FlashCallData memory decoded = abi.decode(data, (FlashCallData));
+
+        uint256 amountOfCurrentToken = decoded.amount;
+        address tokenIn;
+        address tokenOut;
+        SwapPool memory poolData;
+        IUniswapV3Pool _pool;
+
+        // for (uint256 i = 0; i < decoded.pools.length; i++) {
+        //     poolData = decoded.pools[i];
+        //     (, int24 tick, , , , , ) = IUniswapV3Pool(poolData.poolAddress)
+        //         .slot0();
+        //     console.logInt(tick);
+        // }
+
+        //Initialize
+        for (uint256 i = 0; i < decoded.pools.length; i++) {
+            poolData = decoded.pools[i];
+
+            tokenIn = decoded.path[i];
+            tokenOut = i == decoded.pools.length - 1
+                ? decoded.path[0]
+                : decoded.path[i + 1];
+            console.log(tokenIn, "->", tokenOut);
+
+            if (!poolData.isV3) {
+                amountOfCurrentToken = swapV2uniswap(
+                    tokenIn,
+                    tokenOut,
+                    amountOfCurrentToken
+                );
+                continue;
+            }
+
+            _pool = IUniswapV3Pool(poolData.poolAddress);
+
+            bool zfo = _pool.token0() == tokenIn;
+
+            console.log("SWAPPING");
+            _pool.swap(
+                address(this),
+                zfo,
+                int256(amountOfCurrentToken),
+                zfo ? MIN_SQRT_RATIO + 1 : MAX_SQRT_RATIO - 1,
+                abi.encode(
+                    SwapCallbackData({
+                        path: abi.encode(tokenIn, tokenOut),
+                        payer: address(this)
+                    })
+                )
+            );
+
+            amountOfCurrentToken = IERC20(tokenOut).balanceOf(address(this));
+        }
+        for (uint256 i = 0; i < decoded.pools.length; i++) {
+            poolData = decoded.pools[i];
+            (, int24 tick, , , , , ) = IUniswapV3Pool(poolData.poolAddress)
+                .slot0();
+            console.logInt(tick);
+        }
+
+        if (fee0 > 0) {
+            console.log("WTF", decoded.amount + fee0);
+            TransferHelper.safeTransfer(
+                decoded.path[0],
+                address(msg.sender),
+                decoded.amount + fee0
+            );
+        } else {
+            console.log("WTF", decoded.amount + fee1);
+            TransferHelper.safeTransfer(
+                decoded.path[0],
+                address(msg.sender),
+                decoded.amount + fee1
+            );
+        }
+
+        uint256 balance = IERC20(decoded.path[0]).balanceOf(address(this));
+        console.log("END", balance);
+
+        // TransferHelper.safeTransfer(decoded.path[0], decoded.caller, balance);
     }
 
     function pancakeV3FlashCallback(
@@ -108,129 +164,132 @@ contract FlashLoan {
         uint fee1,
         bytes calldata data
     ) external {
-        require(msg.sender == address(pool), "noth authorized");
-        FlashCallbackData memory decoded = abi.decode(
-            data,
-            (FlashCallbackData)
-        );
+        // require(msg.sender == address(pool), "noth authorized");
+        console.log("IN falsh callback");
+        FlashCallData memory decoded = abi.decode(data, (FlashCallData));
+
+        uint256 amountOfCurrentToken = decoded.amount;
+        address tokenIn;
+        address tokenOut;
+        SwapPool memory poolData;
+        IUniswapV3Pool _pool;
 
         //Initialize
-        IERC20 baseToken = (fee0 > 0) ? token0 : token1;
-        uint256 acquiredAmount = (fee0 > 0) ? decoded.amount0 : decoded.amount1;
-        console.log("Fee 0: ", fee0);
-        console.log("Fee 1: ", fee1);
-        console.log("baseToken: ", address(baseToken));
-        console.log("Borrow: ", acquiredAmount);
-        // acquiredAmount = _place_swap(
-        //   acquiredAmount,
-        //   [address(baseToken), decoded.path[0]],
-        //   decoded.exchRoute[0],
-        //   decoded.fee
-        // );
+        for (uint256 i = 0; i < decoded.pools.length; i++) {
+            poolData = decoded.pools[i];
+            tokenIn = decoded.path[i];
+            tokenOut = i == decoded.pools.length - 1
+                ? decoded.path[0]
+                : decoded.path[i + 1];
+            console.log(tokenIn, "->", tokenOut);
 
-        //Trade 1
-        // acquiredAmount = _place_swap(
-        //   acquiredAmount,
-        //   [address(baseToken), decoded.path[0]],
-        //   decoded.exchRoute[0],
-        //   decoded.fee
-        // );
-        console.log("Swap1 Token: ", decoded.path[0]);
-        console.log("Swap1 amount: ", acquiredAmount);
+            if (!poolData.isV3) {
+                amountOfCurrentToken = swapV2pancakeSwap(
+                    tokenIn,
+                    tokenOut,
+                    amountOfCurrentToken
+                );
+                continue;
+            }
 
-        //Trade 2
-        // acquiredAmount = _place_swap(
-        //   acquiredAmount,
-        //   [decoded.path[0], decoded.path[1]],
-        //   decoded.exchRoute[1],
-        //   decoded.fee
-        // );
+            _pool = IUniswapV3Pool(poolData.poolAddress);
 
-        console.log("Swap2 Token: ", decoded.path[1]);
-        console.log("Swap2 amount: ", acquiredAmount);
+            bool zfo = _pool.token0() == tokenIn;
 
-        //Trade 3
-        // acquiredAmount = _place_swap(
-        //   acquiredAmount,
-        //   [decoded.path[1], address(baseToken)],
-        //   decoded.exchRoute[2],
-        //   decoded.fee
-        // );
-        console.log("Swap3 Token: ", address(baseToken));
-        console.log("Swap3 amount: ", acquiredAmount);
-
-        // if(fee0 > 0) {
-        //   TransferHelper.safeApprove(address(token0), address(this), token0.balanceOf(address(this)));
-        //   token0.safeTransfer(address(this), decoded.amount0 + fee0);
-        //   console.log("Token0: ", address(token0));
-        //   console.log("Token0 Balance: ", token0.balanceOf(address(this)));
-        //   token0.safeTransfer(address(decoded.caller), token0.balanceOf(address(this)));
-        // } else {
-        //   TransferHelper.safeApprove(address(token1), address(this), token1.balanceOf(address(this)));
-        //   token1.safeTransfer(address(this), decoded.amount1 + fee1);
-        //   console.log("Token1: ", address(token1));
-        //   console.log("Token1 Balance: ", token1.balanceOf(address(this)));
-        //   token1.safeTransfer(address(decoded.caller), token1.balanceOf(address(this)));
-        // }
-    }
-
-    function _place_swap(
-        uint256 _amountIn,
-        address _token0,
-        address _token1,
-        uint8 _routing,
-        uint24 _v3_fee
-    ) private returns (uint256) {
-        console.log("PLACING SWAP");
-        uint deadline = block.timestamp + 30;
-        uint256 swap_amount_out = 0;
-
-        address[] memory path = new address[](2);
-
-        path[0] = _token0;
-        path[1] = _token1;
-
-        //Handle for PancakeSwapV2
-        if (_routing == 0) {
-            TransferHelper.safeApprove(
-                path[0],
-                address(pancakeSwapV2),
-                _amountIn
+            console.log("SWAPPING");
+            _pool.swap(
+                address(this),
+                zfo,
+                int256(amountOfCurrentToken),
+                zfo ? MIN_SQRT_RATIO + 1 : MAX_SQRT_RATIO - 1,
+                abi.encode(
+                    SwapCallbackData({
+                        path: abi.encode(tokenIn, tokenOut),
+                        payer: address(this)
+                    })
+                )
             );
-            swap_amount_out = pancakeSwapV2.swapExactTokensForTokens({
-                amountIn: _amountIn,
-                amountOutMin: 0,
-                path: path,
-                to: address(this),
-                deadline: deadline
-            })[1];
-        } else if (_routing == 1) {
-            TransferHelper.safeApprove(
-                path[0],
-                address(uniswapV3Router),
-                _amountIn
-            );
-            console.log("Transfer approved");
-            uint256 amountOutMinimum = 0;
-            uint160 sqrtPriceLimitX96 = 0;
-            ISwapRouter.ExactInputSingleParams memory params = ISwapRouter
-                .ExactInputSingleParams({
-                    tokenIn: path[0],
-                    tokenOut: path[1],
-                    fee: _v3_fee,
-                    recipient: address(this),
-                    deadline: deadline,
-                    amountIn: _amountIn - 10,
-                    amountOutMinimum: amountOutMinimum,
-                    sqrtPriceLimitX96: sqrtPriceLimitX96
-                });
 
-            console.log("Params created");
-
-            swap_amount_out = uniswapV3Router.exactInputSingle(params);
-            console.log("Swap amount out: ", swap_amount_out);
+            amountOfCurrentToken = IERC20(tokenOut).balanceOf(address(this));
         }
 
+        if (fee0 > 0) {
+            console.log("WTF", decoded.amount + fee0);
+            TransferHelper.safeTransfer(
+                decoded.path[0],
+                address(msg.sender),
+                decoded.amount + fee0
+            );
+        } else {
+            console.log("WTF", decoded.amount + fee1);
+            TransferHelper.safeTransfer(
+                decoded.path[0],
+                address(msg.sender),
+                decoded.amount + fee1
+            );
+        }
+
+        uint256 balance = IERC20(decoded.path[0]).balanceOf(address(this));
+        console.log("END", balance);
+
+        // TransferHelper.safeTransfer(decoded.path[0], decoded.caller, balance);
+    }
+
+    function swapV2pancakeSwap(
+        address tokenIn,
+        address tokenOut,
+        uint256 amount
+    ) private returns (uint256) {
+        uint deadline = block.timestamp + 30;
+
+        address[] memory path = new address[](2);
+        path[0] = tokenIn;
+        path[1] = tokenOut;
+
+        TransferHelper.safeApprove(path[0], address(pancakeSwapV2), amount);
+
+        console.log("MIB", IERC20(tokenIn).balanceOf(address(this)));
+
+        console.log("ATP", uint256(amount));
+        uint256 swap_amount_out = pancakeSwapV2.swapExactTokensForTokens({
+            amountIn: amount,
+            amountOutMin: 0,
+            path: path,
+            to: address(this),
+            deadline: deadline
+        })[1];
+
+        console.log("SAO", swap_amount_out);
+        console.log("MOA", IERC20(tokenOut).balanceOf(address(this)));
+        return swap_amount_out;
+    }
+
+    function swapV2uniswap(
+        address tokenIn,
+        address tokenOut,
+        uint256 amount
+    ) private returns (uint256) {
+        uint deadline = block.timestamp + 30;
+
+        address[] memory path = new address[](2);
+        path[0] = tokenIn;
+        path[1] = tokenOut;
+
+        TransferHelper.safeApprove(path[0], address(uniswapV2), amount);
+
+        console.log("MIB", IERC20(tokenIn).balanceOf(address(this)));
+
+        console.log("ATP", uint256(amount));
+        uint256 swap_amount_out = uniswapV2.swapExactTokensForTokens({
+            amountIn: amount,
+            amountOutMin: 0,
+            path: path,
+            to: address(this),
+            deadline: deadline
+        })[1];
+
+        console.log("SAO", swap_amount_out);
+        console.log("MOA", IERC20(tokenOut).balanceOf(address(this)));
         return swap_amount_out;
     }
 
@@ -244,178 +303,78 @@ contract FlashLoan {
     uint160 internal constant MAX_SQRT_RATIO =
         1461446703485210103287273052203988822378723970342;
 
-    function swapWithPoolAddress(
-        address tokenIn,
-        address tokenOut,
-        uint24 _fee,
-        address poolAddress,
-        uint256 amountIn
-    ) external {
-        console.log("INITIALIZING POOL");
-        console.log("AMOUNT IN : ", amountIn);
-
-        IUniswapV3Pool _pool = IUniswapV3Pool(poolAddress);
-
-        // TransferHelper.safeApprove(tokenIn, address(_pool), amountIn);
-
-        console.log("APPROOOVED");
-
-        console.log(
-            "POOL RESERVES TOKEN0: ",
-            tokenIn,
-            IERC20(tokenIn).balanceOf(poolAddress)
-        );
-        console.log(
-            "POOL RESERVES TOKEN1: ",
-            tokenOut,
-            IERC20(tokenOut).balanceOf(poolAddress)
-        );
-
-        console.log("SWAPPING ON POOL");
-        console.log(amountIn);
-
-        bool zero_for_one = false;
-
-        _pool.swap(
-            address(this),
-            zero_for_one,
-            int256(amountIn),
-            zero_for_one ? MIN_SQRT_RATIO + 1 : MAX_SQRT_RATIO - 1,
-            abi.encode(
-                SwapCallbackData({
-                    path: abi.encode(tokenIn, tokenOut, _fee),
-                    payer: address(this)
-                })
-            )
-        );
-
-        console.log("AFTER SWAP");
-    }
-
     function uniswapV3SwapCallback(
         int256 amount0Delta,
         int256 amount1Delta,
         bytes calldata data
     ) external {
-        console.log("IN CALLBACK FUNCTION");
         SwapCallbackData memory decoded = abi.decode(data, (SwapCallbackData));
 
-        (address tokenIn, address tokenOut, uint24 fee) = abi.decode(
+        (address tokenIn, address tokenOut) = abi.decode(
             decoded.path,
-            (address, address, uint24)
+            (address, address)
         );
-        console.log("tokenIn: ", tokenIn);
-        console.log("MSG SENDER: ", msg.sender);
+        console.log("POB", IERC20(tokenOut).balanceOf(msg.sender));
+        console.log("MIB", IERC20(tokenIn).balanceOf(address(this)));
 
-        console.log("amount0Delta", uint256(amount0Delta));
-        console.log("amount1Delta", uint256(amount1Delta));
         int256 amountToPay = amount0Delta > 0 ? amount0Delta : amount1Delta;
-        // int256 amountToPay = 200000;
-        console.log("amountToPay ", uint256(amountToPay));
+        console.log("ATP", uint256(amountToPay));
+        console.log("MOA", IERC20(tokenOut).balanceOf(address(this)));
+        console.log("POA", IERC20(tokenOut).balanceOf(msg.sender));
 
-        uint256 balance0Before = balance0(tokenIn, msg.sender);
-        console.log(
-            "MY TOKEN0 BEFORE: ",
-            IERC20(tokenIn).balanceOf(address(this)),
-            balance0(tokenIn, address(this))
-        );
-        console.log(
-            "POOL TOKEN0 BEFORE: ",
-            IERC20(tokenIn).balanceOf(msg.sender),
-            balance0(tokenIn, address(msg.sender))
-        );
-
-        console.log("PAYING TRANSFER");
         // Pay the pool the owed token amount
         TransferHelper.safeTransfer(tokenIn, msg.sender, uint256(amountToPay));
-        console.log(
-            "diff",
-            balance0Before.add(uint256(amountToPay)) -
-                balance0(tokenIn, msg.sender)
-        );
 
-        require(
-            balance0Before.add(uint256(amountToPay)) <=
-                balance0(tokenIn, msg.sender),
-            "IIAMINE"
-        );
-
-        console.log(
-            "MY TOKEN1 AFTER: ",
-            IERC20(tokenIn).balanceOf(address(this)),
-            balance0(tokenIn, address(this))
-        );
-        console.log(
-            "POOL TOKEN1 AFTER: ",
-            IERC20(tokenIn).balanceOf(msg.sender),
-            balance0(tokenIn, address(msg.sender))
-        );
+        console.log("MOA", IERC20(tokenOut).balanceOf(address(this)));
     }
 
-    function balance0(
-        address token,
-        address holder
-    ) private view returns (uint256) {
-        (bool success, bytes memory data) = token.staticcall(
-            abi.encodeWithSelector(IERC20.balanceOf.selector, holder)
+    function pancakeV3SwapCallback(
+        int256 amount0Delta,
+        int256 amount1Delta,
+        bytes calldata data
+    ) external {
+        SwapCallbackData memory decoded = abi.decode(data, (SwapCallbackData));
+
+        (address tokenIn, address tokenOut) = abi.decode(
+            decoded.path,
+            (address, address)
         );
-        require(success && data.length >= 32);
-        return abi.decode(data, (uint256));
+        console.log("MIB", IERC20(tokenIn).balanceOf(address(this)));
+
+        int256 amountToPay = amount0Delta > 0 ? amount0Delta : amount1Delta;
+        console.log("ATP", uint256(amountToPay));
+        TransferHelper.safeTransfer(tokenIn, msg.sender, uint256(amountToPay));
+        console.log("MOA", IERC20(tokenOut).balanceOf(address(this)));
+        console.log("POA", IERC20(tokenOut).balanceOf(msg.sender));
     }
 
-    function getPool(
-        address _token0,
-        address _token1,
-        uint24 _fee
-    ) public pure returns (address) {
-        PoolAddress.PoolKey memory poolKey = PoolAddress.getPoolKey(
-            _token0,
-            _token1,
-            _fee
-        );
-        return PoolAddress.computeAddress(deployer, poolKey);
-    }
-}
+    function swapWithPoolAddressV3(
+        address tokenIn,
+        address tokenOut,
+        address poolAddress,
+        uint256 amountIn
+    ) external {
+        console.log("INITIALIZING POOL");
 
-library PoolAddress {
-    bytes32 internal constant POOL_INIT_CODE_HASH =
-        0x6ce8eb472fa82df5469c6ab6d485f17c3ad13c8cd7af59b3d4a8026c5ce0f7e2;
+        IUniswapV3Pool _pool = IUniswapV3Pool(poolAddress);
 
-    struct PoolKey {
-        address token0;
-        address token1;
-        uint24 fee;
-    }
+        console.log("FPI", IERC20(tokenIn).balanceOf(poolAddress));
+        console.log("FPO", IERC20(tokenOut).balanceOf(poolAddress));
+        console.log("AMI", amountIn);
 
-    function getPoolKey(
-        address tokenA,
-        address tokenB,
-        uint24 fee
-    ) internal pure returns (PoolKey memory) {
-        if (tokenA > tokenB) (tokenA, tokenB) = (tokenB, tokenA);
+        bool zfo = tokenIn == _pool.token0();
+        console.log("ZFO", zfo);
 
-        return PoolKey({token0: tokenA, token1: tokenB, fee: fee});
-    }
-
-    function computeAddress(
-        address deployer,
-        PoolKey memory key
-    ) internal pure returns (address pool) {
-        require(key.token0 < key.token1);
-        pool = address(
-            uint160(
-                uint(
-                    keccak256(
-                        abi.encodePacked(
-                            hex"ff",
-                            deployer,
-                            keccak256(
-                                abi.encode(key.token0, key.token1, key.fee)
-                            ),
-                            POOL_INIT_CODE_HASH
-                        )
-                    )
-                )
+        _pool.swap(
+            address(this),
+            zfo,
+            int256(amountIn),
+            zfo ? MIN_SQRT_RATIO + 1 : MAX_SQRT_RATIO - 1,
+            abi.encode(
+                SwapCallbackData({
+                    path: abi.encode(tokenIn, tokenOut),
+                    payer: address(this)
+                })
             )
         );
     }

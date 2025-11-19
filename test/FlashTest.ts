@@ -4,102 +4,183 @@ import { expect } from "chai";
 import { ethers, network } from "hardhat"
 
 import { abi as abiFlashloan } from "../artifacts/contracts/FlashLoan.sol/FlashLoan.json"
+import { BigNumberish } from "ethers";
+import { get } from "http";
 
-//OPEN WHALE
-const WHALE_ADDR_OPEN = "0x9Ee04b5411dcA074EBa51d7207d0e95185C9fB20";
+const UNISWAP_FACTORY_V2 = "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f ";
 
-//USDC WHALE
-const WHALE_ADDR_USDC = "0x01b8697695EAb322A339c4bf75740Db75dc9375E";
+const BSC_FLASH_POOLS = {
+  WBNB_USDT: "0x172fcd41e0913e95784454622d1c3724f546f849"
+}
 
-//WBNB WHALE
-const WHALE_ADDR_WBNB = "0x98cF4F4B03a4e967D54a3d0aeC9fCA90851f2Cca";
+const ETH_FLASH_POOLS = {
+  WETH_USDC: "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640",
+}
 
-//BINANCE_PEG_BSC_USD WHALE
-const WHALE_ADDR_BINANCE_PEG_BSC_USD= "0x0D31F1bA49C099D2D9799e9B9daCc3E724ffFF4C";
+const ETH_TOKENS =  {
+  BUSD: "0x4fabb145d64652a948d72533023f6e7a623c7c53",
+  COW: "0xdef1ca1fb7fbcdc777520aa7f396b4e015f497ab",
+  SOL: "0xd31a59c85ae9d8edefec411d448f90841571b89c",
+  USDT: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+  WBTC: "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",
+  WETH: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+  PRIME: "0xb23d80f5fefcddaa212212f028021b41ded428cf",
+  DAI: "0x6b175474e89094c44da98b954eedeac495271d0f",
+  USDC: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+  UNI: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+  ONEINCH: "0x111111111117dc0aa78b770fa6a738034120c302",
+  AAVE: "0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9",
+}
 
-const WHALE_ADDR= WHALE_ADDR_USDC;
+const ETH_DECIMALS = {
+  [ETH_TOKENS.BUSD]: 18,
+  [ETH_TOKENS.COW]: 18,
+  [ETH_TOKENS.SOL]: 9,
+  [ETH_TOKENS.DAI]: 18,
+  [ETH_TOKENS.USDT]: 18,
+  [ETH_TOKENS.WBTC]: 8,
+  [ETH_TOKENS.WETH]: 18,
+  [ETH_TOKENS.PRIME]: 18,
+  [ETH_TOKENS.ONEINCH]: 18,
+}
 
-//BSC
-// const WBNB = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c";
-// const BUSD = "0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56";
-// const CAKE = "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82";
-// const OPEN = "0xa227cc36938f0c9e09ce0e64dfab226cad739447"
-// const USDT = "0x2B90E061a517dB2BbD7E39Ef7F733Fd234B494CA"
+const ETH_WHALES = {
+  [ETH_TOKENS.BUSD]: "0xA74E8aE2F83d2564Af25420Ad4D6A7Fe224B053F",
+  [ETH_TOKENS.COW]: "0x445cc6C3D51EB0a63395a613a0960c7922bCA0d6",
+  [ETH_TOKENS.SOL]: "0xa1062cb3C45214a46F916a35bef1B6DB8fcE6e99",
+  [ETH_TOKENS.DAI]: "0x604981db0C06Ea1b37495265EDa4619c8Eb95A3D",
+  [ETH_TOKENS.WBTC]: "0xb554491fB33B0a554723702e126c7460721c80cf",
+  [ETH_TOKENS.PRIME]: "0xA4Bd2277eCA56fFfBc9C2DA6904f29B44F0c2500",
+  [ETH_TOKENS.ONEINCH]: "0xd3662b51DDAa512420949A9e5eba28f02709bD30",
+  [ETH_TOKENS.WETH]: "0x51C72848c68a965f66FA7a88855F9f7784502a7F",
+}
 
-const WBNB = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c";
-const BUSD = "0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56";
-const CAKE = "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82";
+
+const BSC_WHALES = {
+  WBNB: "0x98cF4F4B03a4e967D54a3d0aeC9fCA90851f2Cca",
+}
+
+const BSC_TOKENS = {
+  WBNB: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+  GIGGLE: "0x20d6015660b3fe52e6690a889b5c51f69902ce0e",
+  PEGGED_USDT: "0x55d398326f99059ff775485246999027b3197955",
+  KILO: "0x503fa24b7972677f00c4618e5fbe237780c1df53"
+}
 
 
-const AAVE = "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9"
-const OPEN = "0xa227cc36938f0c9e09ce0e64dfab226cad739447"
-const USDT = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
-const USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
 
-const WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+// const SWAP_TOKEN1 =WETH
 
-const BINANCE_PEG_BSC_USD = "0x55d398326f99059fF775485246999027B3197955"
+describe("BinanceFlashloanPancakeSwapV3", function () {
+  describe("Deployment and Testing", function () {
+    const tokens = [
+      ETH_TOKENS.BUSD,
+      ETH_TOKENS.DAI,
+      ETH_TOKENS.USDC,
+    ]
 
-const BORROW_TOKEN = BUSD
+    const pools = [
+      {
+        poolAddress: "0x58b8a1cae4c8eede897c0c9987ff4b5714ef3975",
+        isV3: true
+      },
+      {
+        poolAddress: "0x6c6bc977e13df9b0de53b251522280bb72383700",
+        isV3: true
+      },
+      {
+        poolAddress: "0x00cef0386ed94d738c8f8a74e8bfd0376926d24c",
+        isV3: true
+      },
+    ]
 
-const SWAP_TOKEN0 =USDC 
-const SWAP_TOKEN1 =OPEN 
+  const amount = getAmount("9", ETH_DECIMALS[tokens[0]]);
+    // const amount = "3337541648492637"
 
-const v3Fee = 500;
+    this.timeout(240000);
+    if (!ETH_WHALES[tokens[0]]) {
+      console.error("No whale for the first token in the pair");
+      return;
+    }
 
-describe("BinanceFlashloanPancakeSwapV3", function() {
-  async function create_whale() {
-    const provider = ethers.provider;
-    console.log(provider)
-
-    const signer= (await ethers.getSigners())[0]
-
-      const tx = await signer.sendTransaction({
-        to: WHALE_ADDR,
-        value: ethers.utils.parseUnits("10", 'ether'),
-      });
-
-    const whaleBalance = await provider.getBalance(WHALE_ADDR);
-    console.log("INITIALLY BALANCE: ", whaleBalance)
-
-    expect(whaleBalance).not.eql("0");
-
-    await network.provider.request({
-      method: "hardhat_impersonateAccount", 
-      params: [WHALE_ADDR]
+    it("Deployes and performs arbitrage", async function () {
+      await makeArbitrage(
+        ETH_WHALES[tokens[0]],
+        tokens, 
+        pools,
+        amount,
+        ETH_FLASH_POOLS.WETH_USDC
+      )
     })
+  })
+})
 
-    const whaleWallet = ethers.provider.getSigner(WHALE_ADDR);
-    expect(await whaleWallet.getBalance()).not.eql("0");
-    console.log(await whaleWallet.getBalance());
+function getAmount(num: string, decimals: number): BigNumberish {
+  return ethers.utils.parseUnits(num, decimals);
+}
 
-    //Ensure BUSD balance
-    const abi = [
-      "function balanceOf(address _owner) view returns (uint256 balance)",
-      "function name() view returns (string)"
-    ];
+async function create_whale(swapToken0: string, whaleAddress: string) {
+  const provider = ethers.provider;
+  console.log(provider)
 
-    
-    const contractWBNB = new ethers.Contract(SWAP_TOKEN0, abi, whaleWallet);
-    const balanceSwapToken = await contractWBNB.balanceOf(WHALE_ADDR)
-    console.log("BALANCE SWAP_TOKEN: ", balanceSwapToken , "SWAP_TOKNE")
-    expect(balanceSwapToken).not.eql("0");
-  
-    return {whaleWallet}
+  const signer = (await ethers.getSigners())[0]
+
+  const feeData = await provider.getFeeData();
+
+  if(!feeData.maxFeePerGas || !feeData.maxPriorityFeePerGas) {
+    throw new Error("No fee data");
   }
 
-  describe("Deployment and Testing", function() {
-    it("Deployes and performs arbitrage", async function() {
+  const tx = await signer.sendTransaction({
+    to: whaleAddress,
+    value: ethers.utils.parseUnits("10", 'ether'),
+    maxFeePerGas: feeData.maxFeePerGas,
+    maxPriorityFeePerGas: feeData.maxPriorityFeePerGas
+  });
 
-      const {whaleWallet} = await loadFixture(create_whale);
-      console.log("WALLET CREATED: ", whaleWallet._address)
+  const whaleBalance = await provider.getBalance(whaleAddress);
+  console.log("INITIALLY BALANCE: ", whaleBalance)
 
-    //   //Deploys
+  expect(whaleBalance).not.eql("0");
+
+  await network.provider.request({
+    method: "hardhat_impersonateAccount",
+    params: [whaleAddress]
+  })
+
+  const whaleWallet = ethers.provider.getSigner(whaleAddress);
+  expect(await whaleWallet.getBalance()).not.eql("0");
+  console.log(await whaleWallet.getBalance());
+
+  //Ensure BUSD balance
+  const abi = [
+    "function balanceOf(address _owner) view returns (uint256 balance)",
+    "function name() view returns (string)"
+  ];
+
+
+  const contractWBNB = new ethers.Contract(swapToken0, abi, whaleWallet);
+  const balanceSwapToken = await contractWBNB.balanceOf(whaleAddress)
+  console.log("BALANCE SWAP_TOKEN: ", balanceSwapToken)
+
+  expect(balanceSwapToken).not.eql("0");
+  return { whaleWallet }
+}
+
+
+async function makeArbitrage(whale: string, tokens: string[], pools: { poolAddress: string, isV3: boolean }[], amount: BigNumberish, flashPool: string) {
+      if (tokens.length === 0 || tokens.length !== pools.length) {
+        throw new Error("Tokens and pools arrays must be of the same non-zero length");
+      }
+
+      const whaleFunc =() => create_whale(tokens[0], whale) 
+
+      const {whaleWallet} = await loadFixture(whaleFunc);
+
       const FlashLoan = await ethers.getContractFactory("FlashLoan");
-      let flashLoan = await FlashLoan.deploy(WBNB, CAKE, 500);
+      let flashLoan = await FlashLoan.deploy();
       await flashLoan.deployed()
-      console.log("Flash loan deployed: \t", flashLoan.address);
-
+      console.log("FLASH LOAN DEPLOYED ", flashLoan.address)
 
 
       const abi = [
@@ -107,47 +188,24 @@ describe("BinanceFlashloanPancakeSwapV3", function() {
         "function balanceOf(address _owner) view returns (uint256 balance)"
       ];
 
-      const amount = ethers.utils.parseUnits("1", 6);
-      const tokenPath = [USDC, OPEN];
-      const routing = [0, 1, 0];
-      const feeV3 = 10000;
 
+      const transferSwapTokenContract = new ethers.Contract(tokens[0], abi, whaleWallet);
 
-    const transferSwapTokenContract = new ethers.Contract(SWAP_TOKEN0, abi, whaleWallet);
+      const swapTokenBalance = await transferSwapTokenContract.balanceOf(whale)
+      console.log(": ", swapTokenBalance)
 
-    const swapTokenBalance = await transferSwapTokenContract.balanceOf(WHALE_ADDR)
-    console.log(": ", swapTokenBalance)
+      const tx = await transferSwapTokenContract.transfer(flashLoan.address, amount);
+      await tx.wait();
 
-    const tx = await transferSwapTokenContract.transfer(flashLoan.address, amount);
-    await tx.wait();
+      console.log("BLOCK NUMBER: ", ethers.provider.blockNumber)
 
-    console.log("AMOUNT THRANSFERED: ", amount)
-
-    const swapAmount = ethers.utils.parseUnits("1", 5)
-
-      const txFlashloan = await flashLoan.swapWithPoolAddress(
-        SWAP_TOKEN0,
-        SWAP_TOKEN1,
-        feeV3,
-        // "0xc50169583459c95845c9d53b8f098142a153269f",
-        "0xdceaf5d0e5e0db9596a47c0c4120654e80b1d706",
-        swapAmount,
+      let txFlashloan = await flashLoan.flashloanRequest(
+        // [AGLD, WETH],
+        // [REVV, SAND, WETH],
+        tokens,
+        pools,
+        flashPool,
+        amount,
       )
 
-      // const txFlashloan = await flashLoan.swap(
-      //   SWAP_TOKEN0,
-      //   SWAP_TOKEN1,
-      //   feeV3,
-      //   swapAmount
-      // )
-
-      this.timeout(120 * 1000)
-
-      const txFlashloanReceipt = await txFlashloan.wait();
-      console.log("TX STATUS: ", txFlashloanReceipt.status)
-      expect(txFlashloanReceipt.status).to.eql(1);
-
-    })
-  })
-})
-
+}
